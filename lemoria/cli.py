@@ -1128,12 +1128,21 @@ def commit_list(project_id: str | None, task_ref: str | None, limit: int | None)
 @click.option("--limit", "-n", "limit", default=None, type=click.IntRange(min=1), help="Only the newest N commits")
 @click.option("--branch", default=None, help="Branch or revision to walk (default: the checked-out one)")
 @click.option("--dry-run", is_flag=True, default=False, help="Report what would change, write nothing")
-def commit_sync(repo_path: Path | None, limit: int | None, branch: str | None, dry_run: bool) -> None:
+@click.option("--no-files", is_flag=True, default=False, help="Skip the files each commit touched")
+def commit_sync(
+    repo_path: Path | None,
+    limit: int | None,
+    branch: str | None,
+    dry_run: bool,
+    no_files: bool,
+) -> None:
     """Import git history, linking commits to tasks via their `Task:` trailer.
 
     Idempotent by sha, so this is safe to rerun: it records what is missing
     and skips what is already there.
     """
+    from dataclasses import replace
+
     from .git_history import GitHistoryError
 
     app = Lemoria()
@@ -1145,6 +1154,9 @@ def commit_sync(repo_path: Path | None, limit: int | None, branch: str | None, d
         app.close()
         raise SystemExit(1) from error
 
+    if no_files:
+        history = [replace(meta, files=()) for meta in history]
+
     report = app.git.sync_history(history, dry_run=dry_run)
     verb = "would record" if dry_run else "recorded"
     click.echo(f"{verb} {len(report.inserted)} of {report.scanned} commits in {reader.workdir}")
@@ -1153,6 +1165,7 @@ def commit_sync(repo_path: Path | None, limit: int | None, branch: str | None, d
     click.echo(f"  linked        {len(report.linked)}")
     if report.refreshed:
         click.echo(f"  refreshed     {len(report.refreshed)}")
+    click.echo(f"  files         {report.files}")
     click.echo(f"  no-task       {report.without_task}")
     click.echo(f"  missing-task  {len(report.unknown_tasks)}")
     for sha, ref in report.unknown_tasks:

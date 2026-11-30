@@ -62,6 +62,25 @@ class UnknownRevision(GitHistoryError):
         super().__init__(f"revision '{revision}' does not exist in {self.repo_dir}")
 
 
+# git reports a diff entry with a single-letter change type; anything outside
+# this map (a type change, for instance) is a modification of the same path.
+_STATUS_BY_CHANGE_TYPE = {
+    "A": "added",
+    "D": "deleted",
+    "R": "renamed",
+}
+
+
+@dataclass(frozen=True)
+class FileChange:
+    """One file a commit touched, with the lines it added and removed."""
+
+    path: str
+    status: str = "modified"
+    additions: int = 0
+    deletions: int = 0
+
+
 @dataclass(frozen=True)
 class CommitMeta:
     """One commit as git describes it, plus the task its message points at."""
@@ -73,6 +92,7 @@ class CommitMeta:
     committed_at: datetime | None = None
     repo_url: str | None = None
     task_ref: str | None = None
+    files: tuple[FileChange, ...] = ()
 
     @property
     def subject(self) -> str:
@@ -120,6 +140,12 @@ def _as_utc(moment: datetime | None) -> datetime | None:
     if offset == timedelta(0):
         return moment.replace(tzinfo=UTC)
     return moment.replace(tzinfo=timezone(offset))
+
+
+def _change(stats: dict[str, tuple[int, int]], path: str, status: str) -> FileChange:
+    """Build a FileChange, taking the line counts from git's stats."""
+    additions, deletions = stats.get(path, (0, 0))
+    return FileChange(path=path, status=status, additions=additions, deletions=deletions)
 
 
 class CommitReader:
@@ -203,7 +229,48 @@ class CommitReader:
             committed_at=_as_utc(commit.committed_datetime),
             repo_url=self.remote_url,
             task_ref=self.task_ref(message),
+            files=self._files(commit),
         )
+
+    def _files(self, commit) -> tuple[FileChange, ...]:
+        """The files a commit touched, ordered by path.
+
+        A root commit has no parent to diff against, so everything it contains
+        counts as added. Every other commit is diffed against its first parent:
+        a merge brings in a second line of history whose changes are not this
+        commit's, and tracing one line is the point of the chain.
+
+        Line counts come from git's stats, which cover the whole commit. A
+        commit git cannot diff (a shallow clone, a missing object) still has
+        stats, so the paths are kept as modifications instead of being lost.
+        """
+        stats = self._file_stats(commit)
+        try:
+            if not commit.parents:
+                return tuple(_change(stats, path, "added") for path in sorted(stats))
+            changes = commit.parents[0].diff(commit, create_patch=False)
+            files: list[FileChange] = []
+            for entry in changes:
+                path = entry.b_path or entry.a_path
+                if not path:
+                    continue
+                status = _STATUS_BY_CHANGE_TYPE.get(entry.change_type, "modified")
+                files.append(_change(stats, path, status))
+        except GitError:
+            return tuple(_change(stats, path, "modified") for path in sorted(stats))
+        return tuple(sorted(files, key=lambda file: file.path))
+
+    @staticmethod
+    def _file_stats(commit) -> dict[str, tuple[int, int]]:
+        """Per-path (additions, deletions) for a commit, empty if git fails."""
+        try:
+            files = commit.stats.files
+        except GitError:
+            return {}
+        return {
+            path: (int(values.get("insertions", 0)), int(values.get("deletions", 0)))
+            for path, values in files.items()
+        }
 
     @staticmethod
     def task_ref(message: str) -> str | None:

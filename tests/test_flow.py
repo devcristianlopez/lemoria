@@ -3,7 +3,8 @@
 from pathlib import Path
 
 from database.enums import FlowStepStatus, PRDStatus, TaskStatus
-from lemoria.git_history import CommitMeta
+from database.models.file_record import FileRecord
+from lemoria.git_history import CommitMeta, FileChange
 from lemoria.git_service import GitService
 from lemoria.vault import VaultService
 
@@ -157,6 +158,48 @@ class TestGitService:
         assert report.linked == ("11111111",)
         assert report.without_task == 1
         assert report.unknown_tasks == (("33333333", "missing"),)
+
+    def test_record_commit_persists_files_from_meta(self, db_session):
+        service = GitService(db_session)
+        meta = CommitMeta(
+            sha="def456",
+            message="Touch files",
+            files=(
+                FileChange(path="src/app.py", status="modified", additions=3, deletions=1),
+                FileChange(path="src/new.py", status="added", additions=7),
+            ),
+        )
+
+        result = service.record_commit(meta)
+
+        assert result.files == 2
+        records = {record.path: record for record in db_session.query(FileRecord).all()}
+        assert set(records) == {"src/app.py", "src/new.py"}
+        assert records["src/app.py"].commit_id == result.commit.id
+        assert (
+            records["src/app.py"].status,
+            records["src/app.py"].additions,
+            records["src/app.py"].deletions,
+        ) == ("modified", 3, 1)
+        assert records["src/new.py"].status == "added"
+
+    def test_record_commit_drops_files_the_commit_no_longer_touches(self, db_session):
+        service = GitService(db_session)
+        service.record_commit(
+            CommitMeta(
+                sha="abc789",
+                message="Two files",
+                files=(FileChange(path="a.py"), FileChange(path="b.py")),
+            )
+        )
+
+        result = service.record_commit(
+            CommitMeta(sha="abc789", message="Two files", files=(FileChange(path="a.py"),))
+        )
+
+        assert result.created is False
+        assert result.files == 1
+        assert [record.path for record in db_session.query(FileRecord).all()] == ["a.py"]
 
 
 class TestCommitVaultExport:

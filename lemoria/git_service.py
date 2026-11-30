@@ -27,7 +27,7 @@ from database.models.commit import Commit, Push
 from database.models.file_record import FileRecord
 from database.models.task import Task
 
-from .git_history import CommitMeta
+from .git_history import CommitMeta, FileChange
 
 
 class RefError(LookupError):
@@ -67,6 +67,7 @@ class RecordResult:
     task_linked: bool = False
     task_conflict: str | None = None
     refreshed: tuple[str, ...] = ()
+    files: int = 0
 
 
 @dataclass(frozen=True)
@@ -81,6 +82,7 @@ class SyncReport:
     without_task: int = 0
     unknown_tasks: tuple[tuple[str, str], ...] = ()
     dry_run: bool = False
+    files: int = 0
 
     @property
     def skipped(self) -> int:
@@ -203,16 +205,24 @@ class GitService:
             if not dry_run:
                 self.session.add(commit)
                 self.session.commit()
-            return RecordResult(commit=commit, created=True, task_linked=bool(task_id))
+            files = self._sync_files(commit, meta.files, dry_run=dry_run)
+            return RecordResult(
+                commit=commit,
+                created=True,
+                task_linked=bool(task_id),
+                files=files,
+            )
 
         refreshed = self._refresh(existing, meta, dry_run=dry_run)
         task_linked, task_conflict = self._link(existing, task_id, dry_run=dry_run)
+        files = self._sync_files(existing, meta.files, dry_run=dry_run)
         return RecordResult(
             commit=existing,
             created=False,
             task_linked=task_linked,
             task_conflict=task_conflict,
             refreshed=refreshed,
+            files=files,
         )
 
     def sync_history(
@@ -233,6 +243,7 @@ class GitService:
         unknown: list[tuple[str, str]] = []
         without_task = 0
         unchanged = 0
+        files_written = 0
 
         for meta in history:
             task_id = self._task_id_from_ref(meta)
@@ -244,6 +255,7 @@ class GitService:
                 linked.append(meta.sha[:8])
 
             result = self.record_commit(meta, task_id=task_id, dry_run=dry_run)
+            files_written += result.files
             if result.created:
                 inserted.append(meta.sha[:8])
             elif result.refreshed:
@@ -260,6 +272,7 @@ class GitService:
             without_task=without_task,
             unknown_tasks=tuple(unknown),
             dry_run=dry_run,
+            files=files_written,
         )
 
     def register_push(
@@ -288,6 +301,64 @@ class GitService:
         return record
 
     # ── Internals ───────────────────────────────────────────────────
+    def _sync_files(self, commit: Commit, files: tuple[FileChange, ...], dry_run: bool) -> int:
+        """Make the commit's file rows match the diff git reported.
+
+        Idempotent by path: a row whose values already match is left alone, a
+        missing row is inserted, and a row for a path the commit no longer
+        touches is removed. Returns how many rows were written or would be,
+        and commits the session at most once, only when something changed.
+        """
+        if not files:
+            return 0
+
+        existing = {
+            record.path: record
+            for record in self.session.query(FileRecord)
+            .filter(FileRecord.commit_id == commit.id)
+            .all()
+        }
+        wanted = {change.path for change in files}
+        changed = 0
+
+        for change in files:
+            record = existing.get(change.path)
+            if record is None:
+                changed += 1
+                if not dry_run:
+                    self.session.add(
+                        FileRecord(
+                            commit_id=commit.id,
+                            path=change.path,
+                            status=change.status,
+                            additions=change.additions,
+                            deletions=change.deletions,
+                        )
+                    )
+                continue
+            if (record.status, record.additions, record.deletions) == (
+                change.status,
+                change.additions,
+                change.deletions,
+            ):
+                continue
+            changed += 1
+            if not dry_run:
+                record.status = change.status
+                record.additions = change.additions
+                record.deletions = change.deletions
+
+        for path, record in existing.items():
+            if path in wanted:
+                continue
+            changed += 1
+            if not dry_run:
+                self.session.delete(record)
+
+        if changed and not dry_run:
+            self.session.commit()
+        return changed
+
     def _task_id_from_ref(self, meta: CommitMeta) -> str | None:
         """Resolve the commit message's `Task:` trailer, if it resolves."""
         if not meta.task_ref:

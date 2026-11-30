@@ -14,6 +14,11 @@ while the project moves toward public releases.
   Lemoria (proyecto `Lemoria`, PRD `68517027-8fd5-4434-8533-b86bacaa3795`), junto
   con 6 ADR que documentan las decisiones de distribución, migraciones, CI real
   contra PostgreSQL, semver, desacople del core y ciclo de vida de la DB local.
+- `lemoria commit sync` registra ahora en `files` los archivos que toca cada
+  commit (path, status, líneas añadidas y borradas), de forma idempotente: una
+  segunda corrida escribe cero filas. El diff se calcula contra el primer
+  padre (un commit raíz cuenta todo como `added`) y los conteos salen de
+  `commit.stats`. `--no-files` desactiva el registro para repos grandes.
 
 ### Changed
 - **El flujo es 100 % agente-driven**: abrís OpenCode en el proyecto y describís
