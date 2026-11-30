@@ -58,3 +58,24 @@
 - [ ] Import/export de memoria
 - [ ] Múltiples desarrolladores
 - [ ] Lemoria server mode
+
+## Fase 7 — Camino a 1.0 (en curso)
+
+Auditoría de estabilidad del 2026-11-30 y contrato de salida de 1.0:
+**[`ROADMAP-1.0.md`](ROADMAP-1.0.md)**.
+
+Resumen de bloqueadores (detalle, evidencia y verificaciones en el documento):
+
+- [ ] P0 Empaquetar agentes y skills en el wheel + `lemoria install-agents`
+- [ ] P0 Release automatizado (build → PyPI → GitHub Release)
+- [ ] P0 Migraciones Alembic con baseline y upgrade automático
+- [ ] P0 CI contra PostgreSQL real con FKs enforced
+- [ ] P0 Preflight de DB y errores accionables (sin tracebacks)
+- [ ] P0 Integridad del esquema (unique, índices, `ondelete`)
+- [ ] P0 Arranque automático de PostgreSQL local (`docker.service` está `disabled`)
+- [ ] P1 Type checking, formato, shellcheck, cobertura con gate, dependabot
+- [ ] P1 Matriz CI 3.11–3.14 + instalación end-to-end en limpio
+- [ ] P2 Desacople del core respecto de OpenCode y Omarchy
+
+Las tareas viven en la base de datos de Lemoria (proyecto `Lemoria`, PRD
+`68517027-8fd5-4434-8533-b86bacaa3795`) para trazabilidad completa.

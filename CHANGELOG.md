@@ -7,6 +7,14 @@ while the project moves toward public releases.
 
 ## [Unreleased]
 
+### Added
+- `docs/ROADMAP-1.0.md`: auditoría de estabilidad del 2026-11-30 y contrato de
+  salida de 1.0 (checklist verificable, fases, riesgos y proceso de release).
+  Las 17 tareas INVEST del roadmap quedan registradas en la base de datos de
+  Lemoria (proyecto `Lemoria`, PRD `68517027-8fd5-4434-8533-b86bacaa3795`), junto
+  con 6 ADR que documentan las decisiones de distribución, migraciones, CI real
+  contra PostgreSQL, semver, desacople del core y ciclo de vida de la DB local.
+
 ### Changed
 - **El flujo es 100 % agente-driven**: abrís OpenCode en el proyecto y describís
   la feature en el prompt; el orquestador crea proyecto, conversación, PRD y
